@@ -33,9 +33,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK (for Android)
+      - name: Verify Pre-installed Android SDK
         if: matrix.name == 'android'
-        uses: android-actions/setup-android@v3
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          ls -la "${ANDROID_HOME}/build-tools" "${ANDROID_HOME}/platform-tools" || true
 
       - name: Install Godot 4.8 & Export Templates
         run: |
