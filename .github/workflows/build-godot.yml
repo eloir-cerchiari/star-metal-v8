@@ -12,15 +12,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: macos
+            preset: "macOS"
+            out: builds/macos/STAR-METAL-V8-macOS.zip
+          - name: android
+            preset: "Android"
+            out: builds/android/star-metal-v8.apk
           - name: windows
             preset: "Windows Desktop"
             out: builds/windows/STAR-METAL-V8.exe
           - name: linux
             preset: "Linux"
             out: builds/linux/star-metal-v8.x86_64
-          - name: android
-            preset: "Android"
-            out: builds/android/star-metal-v8.apk
 
     steps:
       - name: Checkout repository
