@@ -31,10 +31,12 @@ var _cam_fov: float = 64.0
 var _hangar_angle: float = 0.65
 
 var _sfx_alias_guard: bool = false
+var _prewarm_frames: int = 0
 
 func _ready() -> void:
 	name = "Main"
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	VehicleMeshes.precache_all()
 
 	# Build subsystems
 	arena = ArenaBuilder.new()
@@ -95,9 +97,40 @@ func _ready() -> void:
 	# Apply initial quality & show Hangar
 	_apply_quality_fallback(GameState.active_quality)
 	_set_hangar_active(true)
+	_begin_shader_prewarm()
 	hud.show_menu()
 	hud.update_mute_label(GameState.muted)
 	hud.update_preview_morph_label(GameState.preview_flight)
+
+func _begin_shader_prewarm() -> void:
+	# Render 1 tiny (0.01) instance of every VFX, projectile, and shield pipeline during boot
+	# so Metal/Vulkan compiles shaders in the Hangar instead of stalling on first combat impact.
+	_prewarm_frames = 2
+	if vfx != null:
+		vfx.visible = true
+		vfx.prewarm(Vector3(0.0, 0.25, 0.0))
+	if weapons != null:
+		weapons.visible = true
+		weapons.prewarm(Vector3(0.0, 0.25, 0.0))
+	if not hangar_rigs.is_empty():
+		var sh: Node3D = hangar_rigs[0].get_node_or_null("BarrelRollShield") as Node3D
+		if sh != null:
+			sh.scale = Vector3(0.01, 0.01, 0.01)
+			sh.visible = true
+
+func _finish_shader_prewarm() -> void:
+	_prewarm_frames = 0
+	if not hangar_rigs.is_empty():
+		var sh: Node3D = hangar_rigs[0].get_node_or_null("BarrelRollShield") as Node3D
+		if sh != null:
+			sh.scale = Vector3.ONE
+			sh.visible = false
+	if GameState.screen == "menu":
+		if vfx != null:
+			vfx.reset()
+			vfx.visible = false
+		if weapons != null:
+			weapons.reset()
 
 func _build_vehicle_rig(spec: Dictionary, is_boss: bool = false) -> Node3D:
 	return VehicleMeshes.build_rig(spec, is_boss)
@@ -107,25 +140,25 @@ func _build_hangar_scene() -> void:
 	hangar_root.name = "HangarRoot"
 	add_child(hangar_root)
 
-	# Warm sunset turntable lighting (separate from arena so GPU only draws active world)
+	# Balanced studio turntable lighting (crisp bevels & deep contrast without overexposing white/cream paint)
 	var key_light := DirectionalLight3D.new()
-	key_light.rotation_degrees = Vector3(-38.0, 32.0, 0.0)
-	key_light.light_color = Color(1.0, 0.90, 0.76)
-	key_light.light_energy = 2.15
+	key_light.rotation_degrees = Vector3(-40.0, 36.0, 0.0)
+	key_light.light_color = Color(1.0, 0.94, 0.86)
+	key_light.light_energy = 1.25
 	key_light.shadow_enabled = true
 	hangar_root.add_child(key_light)
 
 	var rim_light := DirectionalLight3D.new()
-	rim_light.rotation_degrees = Vector3(-18.0, -142.0, 0.0)
+	rim_light.rotation_degrees = Vector3(-22.0, -142.0, 0.0)
 	rim_light.light_color = Color(0.32, 0.88, 1.0)
-	rim_light.light_energy = 1.45
+	rim_light.light_energy = 0.85
 	rim_light.shadow_enabled = false
 	hangar_root.add_child(rim_light)
 
 	var fill_light := OmniLight3D.new()
 	fill_light.position = Vector3(-6.0, 4.5, 7.0)
-	fill_light.light_color = Color(1.0, 0.62, 0.30)
-	fill_light.light_energy = 1.6
+	fill_light.light_color = Color(1.0, 0.72, 0.45)
+	fill_light.light_energy = 0.65
 	fill_light.omni_range = 28.0
 	hangar_root.add_child(fill_light)
 
@@ -250,6 +283,8 @@ func _connect_hud_signals() -> void:
 	hud.action_triggered.connect(_on_action_triggered)
 
 func _start_match() -> void:
+	if _prewarm_frames > 0:
+		_finish_shader_prewarm()
 	get_tree().paused = false
 	arena.reset_dynamic_props()
 	vfx.reset()
@@ -454,6 +489,10 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	var dt: float = minf(delta, 0.05)
 	_time += dt
+	if _prewarm_frames > 0:
+		_prewarm_frames -= 1
+		if _prewarm_frames == 0:
+			_finish_shader_prewarm()
 
 	# Telemetry readout
 	GameState.fps = float(Engine.get_frames_per_second())

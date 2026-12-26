@@ -151,6 +151,15 @@ func _create_mm_node(node_name: String, mesh: Mesh, count: int, bounds: AABB) ->
 	return mmi
 
 
+func prewarm(pos: Vector3) -> void:
+	var tiny := Transform3D(Basis.from_scale(Vector3(0.01, 0.01, 0.01)), pos)
+	for mmi: MultiMeshInstance3D in [_mm_lasers, _mm_missiles, _mm_mortars, _mm_mines]:
+		if mmi != null and mmi.multimesh != null:
+			mmi.multimesh.set_instance_transform(0, tiny)
+			mmi.multimesh.set_instance_color(0, Color(1.0, 0.8, 0.4, 0.05))
+			mmi.multimesh.visible_instance_count = 1
+
+
 func reset() -> void:
 	for i in range(MAX_LASERS):
 		_lasers[i]["active"] = false

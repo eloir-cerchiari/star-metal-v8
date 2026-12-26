@@ -76,7 +76,10 @@ var _debris_life: PackedFloat32Array = PackedFloat32Array()
 var _debris_active: PackedByteArray = PackedByteArray()
 var _debris_cursor: int = 0
 
+const MAX_DEBRIS_PER_FRAME: int = 4
+
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _debris_spawned_frame: int = 0
 
 
 func _ready() -> void:
@@ -103,9 +106,36 @@ func set_budgets(particle_max: int, debris_max: int) -> void:
 			_park_debris(i)
 
 
+func prewarm(pos: Vector3) -> void:
+	if not _initialized:
+		return
+	var tiny := Transform3D(Basis.from_scale(Vector3(0.01, 0.01, 0.01)), pos)
+	if _add_mmi != null and _add_mmi.multimesh != null:
+		_add_mmi.multimesh.set_instance_transform(0, tiny)
+		_add_mmi.multimesh.set_instance_color(0, Color(1.0, 0.8, 0.3, 0.05))
+		_add_mmi.multimesh.visible_instance_count = 1
+	if _smoke_mmi != null and _smoke_mmi.multimesh != null:
+		_smoke_mmi.multimesh.set_instance_transform(0, tiny)
+		_smoke_mmi.multimesh.set_instance_color(0, Color(0.2, 0.2, 0.2, 0.05))
+		_smoke_mmi.multimesh.visible_instance_count = 1
+	if not _ring_meshes.is_empty():
+		_ring_meshes[0].position = pos
+		_ring_meshes[0].scale = Vector3(0.01, 0.01, 0.01)
+		_ring_meshes[0].visible = true
+	if not _crater_meshes.is_empty():
+		_crater_meshes[0].position = pos
+		_crater_meshes[0].scale = Vector3(0.01, 0.01, 0.01)
+		_crater_meshes[0].visible = true
+	if not _debris_bodies.is_empty():
+		_debris_bodies[0].freeze = true
+		_debris_bodies[0].position = pos
+		_debris_bodies[0].visible = true
+
+
 func reset() -> void:
 	_add_count = 0
 	_smoke_count = 0
+	_debris_spawned_frame = 0
 	if _add_mmi != null and _add_mmi.multimesh != null:
 		_add_mmi.multimesh.visible_instance_count = 0
 	if _smoke_mmi != null and _smoke_mmi.multimesh != null:
@@ -327,6 +357,8 @@ func _init_pools() -> void:
 		rb.collision_mask = GameState.LAYER_WORLD
 		rb.mass = 8.0
 		rb.gravity_scale = 1.25
+		rb.linear_damp = 0.35
+		rb.angular_damp = 0.45
 		rb.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 		rb.freeze = true
 		rb.visible = false
@@ -359,6 +391,7 @@ func _init_pools() -> void:
 func _process(dt: float) -> void:
 	if not _initialized:
 		return
+	_debris_spawned_frame = 0
 	var step: float = minf(dt, 0.05)
 
 	# 1. Update additive particle pool with swap-back compaction (zero allocations).
@@ -610,7 +643,11 @@ func _on_ring_pulse(pos: Vector3, radius: float, color: Color) -> void:
 func _on_debris(pos: Vector3, vel: Vector3, color: Color, count: int) -> void:
 	if _debris_budget <= 0:
 		return
-	var n: int = clampi(count, 1, _debris_budget)
+	var remain: int = MAX_DEBRIS_PER_FRAME - _debris_spawned_frame
+	if remain <= 0:
+		return
+	var n: int = mini(clampi(count, 1, _debris_budget), remain)
+	_debris_spawned_frame += n
 	for i: int in range(n):
 		var idx: int = _debris_cursor
 		_debris_cursor = (_debris_cursor + 1) % _debris_budget
@@ -625,7 +662,7 @@ func _on_debris(pos: Vector3, vel: Vector3, color: Color, count: int) -> void:
 		rb.angular_velocity = Vector3(_rng.randf_range(-10.0, 10.0), _rng.randf_range(-10.0, 10.0), _rng.randf_range(-10.0, 10.0))
 		rb.sleeping = false
 		_debris_age[idx] = 0.0
-		_debris_life[idx] = _rng.randf_range(3.0, 4.6)
+		_debris_life[idx] = _rng.randf_range(2.2, 3.2)
 		_debris_active[idx] = 1
 
 

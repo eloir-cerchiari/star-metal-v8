@@ -143,9 +143,12 @@ func _run_playtest() -> void:
 		_log_anomaly("P0", "hangar", "Expected screen='menu' on boot, got " + GameState.screen)
 
 	# Cycle through all 4 vehicles and morph preview
+	var roster_shots: Array[String] = ["", "01b_hangar_sweetwing.png", "01c_hangar_coyotev8.png", "01d_hangar_wolfzero.png"]
 	for idx in range(GameState.ROSTER.size()):
 		_main.call("_on_vehicle_selected", idx)
-		await _wait_frames(4)
+		await _wait_frames(6)
+		if idx > 0 and idx < roster_shots.size():
+			await _capture_screenshot(roster_shots[idx])
 	_main.call("_on_vehicle_selected", 0)
 	await _wait_frames(8)
 	await _capture_screenshot("01_hangar_car.png")

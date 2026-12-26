@@ -18,6 +18,52 @@ const PROP_HP: StringName = &"hp"
 const PROP_MAX_HP: StringName = &"max_hp"
 
 static var _shared_mats: Dictionary = {}
+static var _glb_cache: Dictionary = {}
+
+const GLB_BY_ID: Dictionary = {
+	"fox78": "res://assets/models/fox78.glb",
+	"sweetwing": "res://assets/models/sweetwing.glb",
+	"coyotev8": "res://assets/models/coyotev8.glb",
+	"wolfzero": "res://assets/models/wolfzero.glb",
+	"darkminion": "res://assets/models/darkminion.glb",
+}
+
+const GLB_BY_SHAPE: Dictionary = {
+	"arwing": "res://assets/models/fox78.glb",
+	"van": "res://assets/models/sweetwing.glb",
+	"muscle": "res://assets/models/coyotev8.glb",
+	"wolf": "res://assets/models/wolfzero.glb",
+	"boss": "res://assets/models/darkminion.glb",
+}
+
+
+static func precache_all() -> void:
+	for k: String in GLB_BY_ID.keys():
+		var path: String = GLB_BY_ID[k]
+		if not _glb_cache.has(path) and ResourceLoader.exists(path):
+			var res: Resource = ResourceLoader.load(path)
+			if res is PackedScene:
+				_glb_cache[path] = res
+
+
+static func _get_glb_scene(spec_id: String, shape: String, is_boss: bool) -> PackedScene:
+	var path: String = ""
+	if is_boss or shape == "boss":
+		path = GLB_BY_ID["darkminion"]
+	elif GLB_BY_ID.has(spec_id):
+		path = GLB_BY_ID[spec_id]
+	elif GLB_BY_SHAPE.has(shape):
+		path = GLB_BY_SHAPE[shape]
+	if path.is_empty():
+		return null
+	if _glb_cache.has(path):
+		return _glb_cache[path] as PackedScene
+	if ResourceLoader.exists(path):
+		var res: Resource = ResourceLoader.load(path)
+		if res is PackedScene:
+			_glb_cache[path] = res
+			return res as PackedScene
+	return null
 
 
 static func _get_shared_mat(key: StringName, factory: Callable) -> StandardMaterial3D:
@@ -48,36 +94,41 @@ static func _get_shared_emissive_mat(col: Color, energy: float) -> StandardMater
 	return m
 
 
+static func _collect_nodes_recursive(node: Node, out: Array[Node]) -> void:
+	out.append(node)
+	for ch: Node in node.get_children():
+		_collect_nodes_recursive(ch, out)
+
+
+static func _attach_glb_flame_cone(
+	parent: Node3D,
+	pos: Vector3,
+	nozzle_r: float,
+	flame_len: float,
+	outer_col: Color,
+	inner_col: Color,
+	thruster_nodes: Array[Node3D],
+	thruster_base_scale: Array[Vector3]
+) -> void:
+	var flame_root: Node3D = Node3D.new()
+	flame_root.position = pos
+	parent.add_child(flame_root)
+	var outer_mat: StandardMaterial3D = _get_shared_flame_mat(outer_col, 0.76)
+	var inner_mat: StandardMaterial3D = _get_shared_flame_mat(inner_col, 0.94)
+	_add_cyl(flame_root, 0.0, nozzle_r * 0.85, flame_len, 8, Vector3(0.0, 0.0, flame_len * 0.5), outer_mat, Vector3(90.0, 0.0, 0.0), true)
+	_add_cyl(flame_root, 0.0, nozzle_r * 0.46, flame_len * 0.65, 6, Vector3(0.0, 0.0, flame_len * 0.32), inner_mat, Vector3(90.0, 0.0, 0.0), true)
+	thruster_nodes.append(flame_root)
+	thruster_base_scale.append(Vector3.ONE)
+
+
 static func build_rig(spec: Dictionary, is_boss: bool = false) -> Node3D:
-	var tex_all: Dictionary = ProceduralTextures.get_all()
-	var hull_tex: ImageTexture = tex_all["hull"]
-
-	var rig: Node3D = Node3D.new()
-	rig.name = "VehicleRig_" + String(spec.get("id", "craft"))
-
-	var body_color: Color = spec.get("body_color", Color(0.92, 0.94, 0.97))
-	var accent_color: Color = spec.get("accent_color", Color(0.12, 0.48, 0.92))
-	var trim_color: Color = spec.get("trim_color", Color(1.0, 0.65, 0.16))
+	var spec_id: String = String(spec.get("id", "craft"))
 	var shape: String = "boss" if is_boss else String(spec.get("shape", "arwing"))
 
-	# Per-vehicle paint materials (isolated for per-vehicle hit-flash).
-	var mat_body: StandardMaterial3D = _make_paint_mat(body_color, hull_tex, 0.28, 0.30, 0.72)
-	var mat_accent: StandardMaterial3D = _make_paint_mat(accent_color, hull_tex, 0.34, 0.28, 0.65)
-	var mat_trim: StandardMaterial3D = _make_paint_mat(trim_color, hull_tex, 0.42, 0.26, 0.55)
-	# Shared static non-flashing materials across all vehicles.
-	var mat_dark: StandardMaterial3D = _get_shared_mat(&"dark", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.13, 0.14, 0.17), 0.72, 0.46))
-	var mat_chrome: StandardMaterial3D = _get_shared_mat(&"chrome", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.86, 0.89, 0.94), 0.95, 0.16))
-	var mat_tire: StandardMaterial3D = _get_shared_mat(&"tire", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.10, 0.10, 0.12), 0.05, 0.88))
-	var mat_glass: StandardMaterial3D = _get_shared_mat(&"glass_wolf", func() -> StandardMaterial3D: return _make_glass_mat(Color(0.75, 0.14, 0.22), Color(0.95, 0.22, 0.30))) if shape == "wolf" else _get_shared_mat(&"glass_std", func() -> StandardMaterial3D: return _make_glass_mat(Color(0.08, 0.56, 0.90), Color(0.12, 0.72, 1.0)))
-	var mat_em_cyan: StandardMaterial3D = _get_shared_emissive_mat(Color(0.28, 0.92, 1.0), 2.8)
-	var mat_em_amber: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.70, 0.18), 2.4)
-	var mat_em_red: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.18, 0.22), 2.8)
-	var mat_headlight: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.94, 0.76), 3.0)
+	var rig: Node3D = Node3D.new()
+	rig.name = "VehicleRig_" + spec_id
 
-	var body_root: Node3D = Node3D.new()
-	body_root.name = "BodyRoot"
-	rig.add_child(body_root)
-
+	var body_root: Node3D = null
 	var wheel_pivots: Array[Node3D] = []
 	var wheel_base_pos: Array[Vector3] = []
 	var wheel_sides: Array[float] = []
@@ -94,38 +145,173 @@ static func build_rig(spec: Dictionary, is_boss: bool = false) -> Node3D:
 	var boss_cores_mat: StandardMaterial3D = null
 	var boss_turret: Node3D = null
 
-	var hit_mats: Array[StandardMaterial3D] = [mat_body, mat_accent, mat_trim]
-	var hit_base_emissive: Array[Color] = [mat_body.emission, mat_accent.emission, mat_trim.emission]
-	var hit_base_energy: Array[float] = [mat_body.emission_energy_multiplier, mat_accent.emission_energy_multiplier, mat_trim.emission_energy_multiplier]
+	var hit_mats: Array[StandardMaterial3D] = []
+	var hit_base_emissive: Array[Color] = []
+	var hit_base_energy: Array[float] = []
 
-	match shape:
-		"van":
-			siren_red_mat = _make_emissive_mat(Color(1.0, 0.16, 0.20), 3.4)
-			siren_cyan_mat = _make_emissive_mat(Color(0.20, 0.90, 1.0), 3.4)
-			_build_van(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_red, mat_em_amber, siren_red_mat, siren_cyan_mat, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale, clown_flames)
-		"muscle":
-			_build_muscle(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_red, mat_em_amber, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
-		"wolf":
-			_build_wolf(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_cyan, mat_em_red, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
-		"boss":
-			boss_cores_mat = _make_emissive_mat(Color(1.0, 0.18, 0.22), 3.6)
-			boss_turret = _build_boss(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_em_amber, boss_cores_mat, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
-		_:
-			_build_arwing(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_cyan, mat_em_amber, mat_em_red, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
+	var glb_scene: PackedScene = _get_glb_scene(spec_id, shape, is_boss)
+	if glb_scene != null:
+		var inst: Node3D = glb_scene.instantiate() as Node3D
+		inst.name = "GLBScene"
+		rig.add_child(inst)
+		var found_body: Node3D = inst.find_child("BodyRoot", true, false) as Node3D
+		body_root = found_body if found_body != null else inst
 
-	# Batch static same-material sub-meshes inside each animated container (massive draw call win, identical visuals).
-	_merge_child_meshes(body_root)
-	for wp: Node3D in wing_pivots:
-		_merge_child_meshes(wp)
-	for sp: Node3D in wheel_spinners:
-		_merge_child_meshes(sp)
-	for wp_w: Node3D in wheel_pivots:
-		_merge_child_meshes(wp_w)
-	if boss_turret != null:
-		_merge_child_meshes(boss_turret)
-	var clown_t: Node3D = body_root.get_node_or_null("ClownTurret") as Node3D
-	if clown_t != null:
-		_merge_child_meshes(clown_t)
+		var all_nodes: Array[Node] = []
+		_collect_nodes_recursive(body_root, all_nodes)
+
+		# Isolate per-rig animated materials (hit-flash paint, boss cores, sirens)
+		var dup_map: Dictionary = {}
+		for n: Node in all_nodes:
+			if n is MeshInstance3D:
+				var mi: MeshInstance3D = n as MeshInstance3D
+				var mesh_res: Mesh = mi.mesh
+				if mesh_res == null:
+					continue
+				for s: int in range(mesh_res.get_surface_count()):
+					var src_mat: Material = mi.get_active_material(s)
+					if not (src_mat is BaseMaterial3D):
+						continue
+					var bm: BaseMaterial3D = src_mat as BaseMaterial3D
+					var mname: String = bm.resource_name
+					var needs_dup: bool = mname.begins_with("Mat_Paint") or mname == "Mat_BossCore" or mname == "Mat_SirenRed" or mname == "Mat_SirenCyan"
+					if needs_dup:
+						var key_id: int = bm.get_instance_id()
+						var dmat: StandardMaterial3D = null
+						if dup_map.has(key_id):
+							dmat = dup_map[key_id] as StandardMaterial3D
+						else:
+							dmat = bm.duplicate() as StandardMaterial3D
+							dup_map[key_id] = dmat
+							if mname.begins_with("Mat_Paint"):
+								hit_mats.append(dmat)
+								hit_base_emissive.append(dmat.emission)
+								hit_base_energy.append(dmat.emission_energy_multiplier if dmat.emission_enabled else 0.0)
+							elif mname == "Mat_BossCore":
+								boss_cores_mat = dmat
+							elif mname == "Mat_SirenRed":
+								siren_red_mat = dmat
+							elif mname == "Mat_SirenCyan":
+								siren_cyan_mat = dmat
+						mi.set_surface_override_material(s, dmat)
+
+		# Bind named animated pivots (Wheels, Wings, Turret, Flames, Thrusters)
+		var thruster_markers: Array[Node3D] = []
+		for n: Node in all_nodes:
+			if not (n is Node3D):
+				continue
+			var n3: Node3D = n as Node3D
+			var nm: String = n3.name
+			if nm.begins_with("Wheel_") and not nm.ends_with("_Spin") and not nm.ends_with("_Geo") and not nm.contains("_Tire") and not nm.contains("_Rim") and not nm.contains("_Hub") and not nm.contains("_Spokes") and not nm.contains("_Treads") and not nm.contains("_Hover"):
+				var side: float = -1.0 if nm.ends_with("L") else 1.0
+				var spinner: Node3D = n3
+				for ch: Node in n3.get_children():
+					if ch is Node3D and ch.name.contains("Spin"):
+						spinner = ch as Node3D
+						break
+				wheel_pivots.append(n3)
+				wheel_base_pos.append(n3.position)
+				wheel_sides.append(side)
+				wheel_spinners.append(spinner)
+				wheel_radii.append(maxf(n3.position.y, 0.35))
+			elif nm == "Wing_L" or nm == "Wing_R":
+				wing_pivots.append(n3)
+				wing_sides.append(-1.0 if nm == "Wing_L" else 1.0)
+			elif nm == "Turret":
+				if is_boss or shape == "boss":
+					boss_turret = n3
+			elif nm.begins_with("Flame_") and not nm.ends_with("_Geo") and not nm.ends_with("_Out") and not nm.ends_with("_In"):
+				clown_flames.append(n3)
+			elif nm.begins_with("Thruster_"):
+				thruster_markers.append(n3)
+
+		# Attach flickering additive plasma exhaust cones at each Blender Thruster_* marker
+		var outer_col: Color = Color(0.22, 0.88, 1.0)
+		var inner_col: Color = Color(0.95, 1.0, 1.0)
+		var nozzle_r: float = 0.32
+		var flame_len: float = 2.65
+		if shape == "van":
+			outer_col = Color(1.0, 0.48, 0.08)
+			inner_col = Color(1.0, 0.94, 0.65)
+			nozzle_r = 0.42
+			flame_len = 2.95
+		elif shape == "muscle":
+			outer_col = Color(1.0, 0.56, 0.10)
+			inner_col = Color(1.0, 0.95, 0.72)
+			nozzle_r = 0.34
+			flame_len = 2.75
+		elif shape == "wolf":
+			outer_col = Color(0.28, 0.88, 1.0)
+			inner_col = Color(1.0, 0.92, 0.98)
+			nozzle_r = 0.24
+			flame_len = 2.35
+		elif is_boss or shape == "boss":
+			outer_col = Color(1.0, 0.18, 0.14)
+			inner_col = Color(1.0, 0.88, 0.45)
+			nozzle_r = 1.30
+			flame_len = 7.40
+
+		for idx: int in range(thruster_markers.size()):
+			var tm: Node3D = thruster_markers[idx]
+			var oc: Color = outer_col
+			if shape == "wolf" and (idx % 2 == 0):
+				oc = Color(1.0, 0.16, 0.34)
+			_attach_glb_flame_cone(body_root, tm.position, nozzle_r, flame_len, oc, inner_col, thruster_nodes, thruster_base_scale)
+	else:
+		# Procedural fallback if GLB is unavailable
+		var tex_all: Dictionary = ProceduralTextures.get_all()
+		var hull_tex: ImageTexture = tex_all["hull"]
+		var body_color: Color = spec.get("body_color", Color(0.92, 0.94, 0.97))
+		var accent_color: Color = spec.get("accent_color", Color(0.12, 0.48, 0.92))
+		var trim_color: Color = spec.get("trim_color", Color(1.0, 0.65, 0.16))
+
+		var mat_body: StandardMaterial3D = _make_paint_mat(body_color, hull_tex, 0.28, 0.30, 0.72)
+		var mat_accent: StandardMaterial3D = _make_paint_mat(accent_color, hull_tex, 0.34, 0.28, 0.65)
+		var mat_trim: StandardMaterial3D = _make_paint_mat(trim_color, hull_tex, 0.42, 0.26, 0.55)
+		var mat_dark: StandardMaterial3D = _get_shared_mat(&"dark", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.13, 0.14, 0.17), 0.72, 0.46))
+		var mat_chrome: StandardMaterial3D = _get_shared_mat(&"chrome", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.86, 0.89, 0.94), 0.95, 0.16))
+		var mat_tire: StandardMaterial3D = _get_shared_mat(&"tire", func() -> StandardMaterial3D: return _make_metal_mat(Color(0.10, 0.10, 0.12), 0.05, 0.88))
+		var mat_glass: StandardMaterial3D = _get_shared_mat(&"glass_wolf", func() -> StandardMaterial3D: return _make_glass_mat(Color(0.75, 0.14, 0.22), Color(0.95, 0.22, 0.30))) if shape == "wolf" else _get_shared_mat(&"glass_std", func() -> StandardMaterial3D: return _make_glass_mat(Color(0.08, 0.56, 0.90), Color(0.12, 0.72, 1.0)))
+		var mat_em_cyan: StandardMaterial3D = _get_shared_emissive_mat(Color(0.28, 0.92, 1.0), 2.8)
+		var mat_em_amber: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.70, 0.18), 2.4)
+		var mat_em_red: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.18, 0.22), 2.8)
+		var mat_headlight: StandardMaterial3D = _get_shared_emissive_mat(Color(1.0, 0.94, 0.76), 3.0)
+
+		body_root = Node3D.new()
+		body_root.name = "BodyRoot"
+		rig.add_child(body_root)
+
+		hit_mats = [mat_body, mat_accent, mat_trim]
+		hit_base_emissive = [mat_body.emission, mat_accent.emission, mat_trim.emission]
+		hit_base_energy = [mat_body.emission_energy_multiplier, mat_accent.emission_energy_multiplier, mat_trim.emission_energy_multiplier]
+
+		match shape:
+			"van":
+				siren_red_mat = _make_emissive_mat(Color(1.0, 0.16, 0.20), 3.4)
+				siren_cyan_mat = _make_emissive_mat(Color(0.20, 0.90, 1.0), 3.4)
+				_build_van(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_red, mat_em_amber, siren_red_mat, siren_cyan_mat, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale, clown_flames)
+			"muscle":
+				_build_muscle(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_red, mat_em_amber, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
+			"wolf":
+				_build_wolf(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_cyan, mat_em_red, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
+			"boss":
+				boss_cores_mat = _make_emissive_mat(Color(1.0, 0.18, 0.22), 3.6)
+				boss_turret = _build_boss(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_em_amber, boss_cores_mat, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
+			_:
+				_build_arwing(body_root, mat_body, mat_accent, mat_trim, mat_dark, mat_chrome, mat_glass, mat_headlight, mat_em_cyan, mat_em_amber, mat_em_red, mat_tire, wheel_pivots, wheel_base_pos, wheel_sides, wheel_spinners, wheel_radii, wing_pivots, wing_sides, thruster_nodes, thruster_base_scale)
+
+		_merge_child_meshes(body_root)
+		for wp: Node3D in wing_pivots:
+			_merge_child_meshes(wp)
+		for sp: Node3D in wheel_spinners:
+			_merge_child_meshes(sp)
+		for wp_w: Node3D in wheel_pivots:
+			_merge_child_meshes(wp_w)
+		if boss_turret != null:
+			_merge_child_meshes(boss_turret)
+		var clown_t: Node3D = body_root.get_node_or_null("ClownTurret") as Node3D
+		if clown_t != null:
+			_merge_child_meshes(clown_t)
 
 	# Translucent cyan Barrel Roll Shield (disabled by default for zero idle cost).
 	var shield_radius: float = 14.5 if is_boss or shape == "boss" else 4.25
@@ -188,6 +374,8 @@ static func build_rig(spec: Dictionary, is_boss: bool = false) -> Node3D:
 
 	var parts: Dictionary = {
 		"body": body_root,
+		"shape": shape,
+		"is_glb": glb_scene != null,
 		"wheels": wheel_pivots,
 		"wheel_base_pos": wheel_base_pos,
 		"wheel_sides": wheel_sides,
@@ -266,24 +454,48 @@ static func _apply_rig_state(
 	time: float
 ) -> void:
 	var is_boss: bool = parts["is_boss"]
+	var shape: String = String(parts.get("shape", "arwing"))
+	var is_glb: bool = bool(parts.get("is_glb", false))
 	var body_root: Node3D = parts["body"]
 	if is_boss:
 		body_root.position.y = sin(time * 1.4) * 0.16 * morph_t
 	else:
 		body_root.position.y = morph_t * 0.18 + sin(time * 3.1) * 0.05 * morph_t
 
-	# Fold wings sleekly backward along rear flanks in Car Mode (morph_t = 0).
+	# Fold/retract wings sleekly in Car Mode (morph_t = 0) and unfold wide in Arwing Flight Mode (morph_t = 1).
 	var wings: Array = parts["wings"]
 	var wing_sides: Array = parts["wing_sides"]
 	var wing_count: int = wings.size()
 	for i: int in range(wing_count):
 		var wp: Node3D = wings[i]
 		var side: float = wing_sides[i]
-		var ry: float = lerpf(side * -0.98, 0.0, morph_t)
-		var rz: float = lerpf(side * 0.16, side * -0.04, morph_t)
-		wp.rotation = Vector3(0.0, ry, rz)
+		if is_boss:
+			# Boss side turbo-nacelles tilt into hover/flight thrust vector
+			wp.rotation = Vector3(lerpf(0.0, 0.14, morph_t), 0.0, side * lerpf(0.0, -0.06, morph_t))
+		elif is_glb and shape == "van":
+			# Sweet Wing: side rocket pods stay visible; stubby wings slide out cleanly on morph
+			var sx: float = lerpf(0.28, 1.0, smoothstep(0.05, 0.92, morph_t))
+			wp.scale = Vector3(sx, 1.0, 1.0)
+			wp.rotation = Vector3(0.0, lerpf(side * -0.18, 0.0, morph_t), 0.0)
+		elif is_glb and shape == "wolf":
+			# Wolf-Zero: compact rear-swept aero fins in Car Mode -> full forward-swept stealth blades in Flight
+			var ry: float = lerpf(side * -0.85, 0.0, morph_t)
+			var sc: float = lerpf(0.42, 1.0, smoothstep(0.08, 0.90, morph_t))
+			wp.rotation = Vector3(0.0, ry, lerpf(side * 0.10, 0.0, morph_t))
+			wp.scale = Vector3(sc, 1.0, sc)
+		elif is_glb:
+			# FOX-78 & Coyote V8: wings tuck cleanly inside side mounts in Car Mode, deploy wide in Arwing Mode
+			wp.visible = morph_t > 0.02
+			var ry: float = lerpf(side * -1.10, 0.0, morph_t)
+			var sx: float = lerpf(0.08, 1.0, smoothstep(0.04, 0.92, morph_t))
+			wp.rotation = Vector3(0.0, ry, lerpf(side * 0.12, side * -0.03, morph_t))
+			wp.scale = Vector3(sx, 1.0, lerpf(0.45, 1.0, morph_t))
+		else:
+			var ry: float = lerpf(side * -0.98, 0.0, morph_t)
+			var rz: float = lerpf(side * 0.16, side * -0.04, morph_t)
+			wp.rotation = Vector3(0.0, ry, rz)
 
-	# Spin wheels in Car Mode and smoothly retract inward/upward as morph_t -> 1.
+	# Spin wheels in Car Mode and smoothly retract (or tilt into hover thrusters on Sweet Wing) as morph_t -> 1.
 	var spin_angle: float = float(parts["wheel_spin_angle"])
 	var wheels: Array = parts["wheels"]
 	var wheel_base: Array = parts["wheel_base_pos"]
@@ -305,9 +517,14 @@ static func _apply_rig_state(
 		if is_boss:
 			wp.position = Vector3(base_p.x - side * retract * 1.15, base_p.y + retract * 0.9, base_p.z)
 			wp.scale = Vector3(1.0, lerpf(1.0, 0.72, retract), 1.0)
+		elif is_glb and shape == "van":
+			# Sweet Wing Hover Jet Mode: monster wheels tilt horizontally outward to fire underside hover thrusters!
+			wp.position = Vector3(base_p.x + side * retract * 0.12, base_p.y + retract * 0.18, base_p.z)
+			wp.scale = Vector3.ONE
+			wp.rotation.z = -side * retract * 1.24
 		else:
 			wp.position = Vector3(base_p.x - side * retract * 0.42, base_p.y + retract * 0.46, base_p.z)
-			var ws: float = lerpf(1.0, 0.22, retract)
+			var ws: float = lerpf(1.0, 0.26, retract)
 			wp.scale = Vector3(ws, ws, ws)
 			wp.rotation.z = side * retract * 0.85
 		var sp: Node3D = wheel_spinners[i]
@@ -335,7 +552,8 @@ static func _apply_rig_state(
 		var siren_cyan: StandardMaterial3D = parts["siren_cyan"]
 		var strobe: float = sin(time * 13.0)
 		siren_red.emission_energy_multiplier = 4.8 if strobe > 0.0 else 0.7
-		siren_cyan.emission_energy_multiplier = 4.8 if strobe <= 0.0 else 0.7
+		if siren_cyan != null:
+			siren_cyan.emission_energy_multiplier = 4.8 if strobe <= 0.0 else 0.7
 
 	var flames: Array = parts["clown_flames"]
 	for i: int in range(flames.size()):

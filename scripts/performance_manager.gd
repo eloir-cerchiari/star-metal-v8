@@ -88,7 +88,7 @@ func set_quality_mode(preset: String) -> void:
 		apply_preset(_quality_mode)
 
 
-func apply_preset(preset_name: String) -> void:
+func apply_preset(preset_name: String, allow_gpu_rebuild: bool = true) -> void:
 	var resolved: String = preset_name if GameState.QUALITY_PRESETS.has(preset_name) else "high"
 	var cfg: Dictionary = GameState.QUALITY_PRESETS[resolved] as Dictionary
 	var changed: bool = (_active_preset != resolved)
@@ -106,53 +106,53 @@ func apply_preset(preset_name: String) -> void:
 	var radar_hz: float = float(cfg.get("radar_hz", 30.0))
 
 	_preset_max_scale = target_scale
-	_current_scale_3d = target_scale
 
-	# Viewport MSAA & 3D resolution scaling
-	if _vp != null and is_instance_valid(_vp):
-		_vp.scaling_3d_scale = _current_scale_3d
-		if msaa_lvl >= 2:
-			_vp.msaa_3d = Viewport.MSAA_4X
-		elif msaa_lvl == 1:
-			_vp.msaa_3d = Viewport.MSAA_2X
-		else:
-			_vp.msaa_3d = Viewport.MSAA_DISABLED
-
-	# Directional shadow atlas size (safe across Mobile & GL3)
-	if shadow_size >= 256:
-		RenderingServer.directional_shadow_atlas_set_size(shadow_size, true)
-
-	# Arena DirectionalLight3D shadows & WorldEnvironment glow
-	if _arena != null and is_instance_valid(_arena):
-		var sun: DirectionalLight3D = _arena.get_sun_light()
-		if sun != null and is_instance_valid(sun):
-			sun.shadow_enabled = (shadow_dist > 1.0 and shadow_size >= 256)
-			sun.directional_shadow_max_distance = shadow_dist
-			if shadow_splits >= 2:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-				sun.directional_shadow_blend_splits = true
-				sun.shadow_bias = 0.04
-				sun.shadow_normal_bias = 1.25
-			elif shadow_splits == 1:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-				sun.directional_shadow_blend_splits = false
-				sun.shadow_bias = 0.05
-				sun.shadow_normal_bias = 1.40
+	# Only mutate GPU render-target / shader-pipeline state outside active combat
+	# (mutating scaling_3d_scale, MSAA, shadow atlas, or glow mid-match causes Metal/Vulkan stalls on macOS!)
+	if allow_gpu_rebuild:
+		_current_scale_3d = target_scale
+		if _vp != null and is_instance_valid(_vp):
+			_vp.scaling_3d_scale = _current_scale_3d
+			if msaa_lvl >= 2:
+				_vp.msaa_3d = Viewport.MSAA_4X
+			elif msaa_lvl == 1:
+				_vp.msaa_3d = Viewport.MSAA_2X
 			else:
-				sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-				sun.directional_shadow_blend_splits = false
-				sun.shadow_bias = 0.06
-				sun.shadow_normal_bias = 1.65
+				_vp.msaa_3d = Viewport.MSAA_DISABLED
 
-		var env_node: WorldEnvironment = _arena.get_world_env()
-		if env_node != null and is_instance_valid(env_node) and env_node.environment != null:
-			env_node.environment.glow_enabled = glow_on
+		if shadow_size >= 256:
+			RenderingServer.directional_shadow_atlas_set_size(shadow_size, true)
 
-	# VFX budgets
+		if _arena != null and is_instance_valid(_arena):
+			var sun: DirectionalLight3D = _arena.get_sun_light()
+			if sun != null and is_instance_valid(sun):
+				sun.shadow_enabled = (shadow_dist > 1.0 and shadow_size >= 256)
+				sun.directional_shadow_max_distance = shadow_dist
+				if shadow_splits >= 2:
+					sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+					sun.directional_shadow_blend_splits = true
+					sun.shadow_bias = 0.04
+					sun.shadow_normal_bias = 1.25
+				else:
+					sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+					sun.directional_shadow_blend_splits = false
+					sun.shadow_bias = 0.05
+					sun.shadow_normal_bias = 1.45
+
+			var env_node: WorldEnvironment = _arena.get_world_env()
+			if env_node != null and is_instance_valid(env_node) and env_node.environment != null:
+				env_node.environment.glow_enabled = glow_on
+	else:
+		# Stutter-free runtime shadow distance adjustment (no shader recompile)
+		if _arena != null and is_instance_valid(_arena):
+			var sun_rt: DirectionalLight3D = _arena.get_sun_light()
+			if sun_rt != null and is_instance_valid(sun_rt):
+				sun_rt.directional_shadow_max_distance = shadow_dist
+
+	# Zero-stutter runtime VFX & HUD budgets
 	if _vfx != null and is_instance_valid(_vfx):
 		_vfx.set_budgets(particle_budget, debris_budget)
 
-	# HUD radar cadence
 	if _hud != null and is_instance_valid(_hud):
 		_hud.set_radar_hz(radar_hz)
 
@@ -228,50 +228,30 @@ func _process(delta: float) -> void:
 	_metrics["quality_mode"] = _quality_mode
 	_metrics["active_preset"] = _active_preset
 
-	# Auto mode dynamic resolution scaling & quality tier adaptation during active combat
-	if _quality_mode == "auto" and is_playing and _play_elapsed >= PLAY_GRACE_TIME and _sample_count >= 10:
+	# Zero-stutter runtime adaptation during active combat (no framebuffer/shader reallocs!)
+	if _quality_mode == "auto" and is_playing and _play_elapsed >= PLAY_GRACE_TIME and _sample_count >= 15:
 		_adapt_auto_quality(rolling_fps, window_dt)
 
 
 func _adapt_auto_quality(rolling_fps: float, window_dt: float) -> void:
-	var target_scale: float = _current_scale_3d
-	var max_allowed_scale: float = minf(MAX_SCALE_3D, maxf(_preset_max_scale, 0.85))
-
-	if rolling_fps < 44.0:
-		target_scale = maxf(MIN_SCALE_3D, _current_scale_3d - 0.08)
-		_high_fps_streak = 0.0
-	elif rolling_fps < 52.0:
-		target_scale = maxf(MIN_SCALE_3D, _current_scale_3d - 0.04)
-		_high_fps_streak = 0.0
-	elif rolling_fps >= 58.0:
-		target_scale = minf(max_allowed_scale, _current_scale_3d + 0.03)
-		if _current_scale_3d >= max_allowed_scale - 0.02:
-			_high_fps_streak += window_dt
-		else:
-			_high_fps_streak = 0.0
+	if rolling_fps >= 56.0:
+		_high_fps_streak += window_dt
 	else:
-		_high_fps_streak = maxf(0.0, _high_fps_streak - window_dt * 0.5)
+		_high_fps_streak = 0.0
 
-	if absf(target_scale - _current_scale_3d) >= 0.005:
-		_current_scale_3d = target_scale
-		if _vp != null and is_instance_valid(_vp):
-			_vp.scaling_3d_scale = _current_scale_3d
-		_metrics["scaling_3d_scale"] = _current_scale_3d
-
-	# Automatic quality tier step-down with 4s cooldown
 	var tier_idx: int = TIER_ORDER.find(_active_preset)
 	if tier_idx < 0:
 		tier_idx = 2
 
 	if _tier_cooldown <= 0.0:
-		if tier_idx > 0 and (rolling_fps < 40.0 or (rolling_fps < 48.0 and _current_scale_3d <= MIN_SCALE_3D + 0.03)):
+		if tier_idx > 0 and rolling_fps < 38.0:
 			var next_down: String = TIER_ORDER[tier_idx - 1]
-			apply_preset(next_down)
+			apply_preset(next_down, false)
 			_tier_cooldown = STEP_DOWN_COOLDOWN
 			_high_fps_streak = 0.0
-		elif tier_idx < TIER_ORDER.size() - 1 and _high_fps_streak >= STEP_UP_COOLDOWN and rolling_fps >= 58.5:
+		elif tier_idx < TIER_ORDER.size() - 1 and _high_fps_streak >= STEP_UP_COOLDOWN and rolling_fps >= 58.0:
 			var next_up: String = TIER_ORDER[tier_idx + 1]
-			apply_preset(next_up)
+			apply_preset(next_up, false)
 			_tier_cooldown = STEP_UP_COOLDOWN
 			_high_fps_streak = 0.0
 

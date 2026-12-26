@@ -687,10 +687,18 @@ class PilotPortrait extends Control:
 	# 4 = highlight/beak/visor, 5 = eye/glow, 6 = mouth interior
 	const GRID: int = 16
 
+	const PORTRAIT_PATHS: Dictionary = {
+		"falco": "res://assets/portraits/falco.png",
+		"slippy": "res://assets/portraits/slippy.png",
+		"wolf": "res://assets/portraits/wolf.png",
+		"boss": "res://assets/portraits/boss.png",
+	}
+
 	var _avatar: String = "falco"
 	var _is_enemy: bool = false
 	var _talking: bool = false
 	var _time: float = 0.0
+	var _tex_cache: Dictionary = {}
 	var _grid_falco: PackedInt32Array = PackedInt32Array()
 	var _grid_slippy: PackedInt32Array = PackedInt32Array()
 	var _grid_boss: PackedInt32Array = PackedInt32Array()
@@ -700,8 +708,17 @@ class PilotPortrait extends Control:
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(56.0, 56.0)
+		custom_minimum_size = Vector2(64.0, 64.0)
+		_load_portraits()
 		_build_sprites()
+
+	func _load_portraits() -> void:
+		for key: String in PORTRAIT_PATHS.keys():
+			var path: String = PORTRAIT_PATHS[key]
+			if ResourceLoader.exists(path):
+				var tex: Resource = ResourceLoader.load(path)
+				if tex is Texture2D:
+					_tex_cache[key] = tex
 
 	func _build_sprites() -> void:
 		_pal_falco = PackedColorArray([
@@ -797,47 +814,74 @@ class PilotPortrait extends Control:
 		_talking = talking
 		queue_redraw()
 
+	func _resolve_portrait_key() -> String:
+		if _avatar == "boss" or _avatar == "calypso" or _avatar == "darkminion" or _avatar == "sweetwing":
+			return "boss"
+		if _avatar == "wolf" or _avatar == "wolfzero" or _is_enemy:
+			return "wolf"
+		if _avatar == "slippy" or _avatar == "coyote" or _avatar == "coyotev8":
+			return "slippy"
+		return "falco"
+
 	func _draw() -> void:
-		var grid: PackedInt32Array = _grid_falco
-		var pal: PackedColorArray = _pal_falco
-		if _is_enemy or _avatar == "boss" or _avatar == "wolf" or _avatar == "calypso":
-			grid = _grid_boss
-			pal = _pal_boss
-		elif _avatar == "slippy" or _avatar == "coyote":
-			grid = _grid_slippy
-			pal = _pal_slippy
+		var pkey: String = _resolve_portrait_key()
+		var tex: Texture2D = _tex_cache.get(pkey, null) as Texture2D
+		var frame_col: Color = COL_RED if _is_enemy else COL_CYAN
 
-		var pw: float = size.x / float(GRID)
-		var ph: float = size.y / float(GRID)
-		var talk_open: bool = _talking and fmod(_time * 11.0, 1.0) > 0.42
-		var blink: bool = fmod(_time, 3.6) > 3.46
+		if tex != null:
+			# Subtle live radio bounce when pilot is speaking
+			var jitter_y: float = (sin(_time * 26.0) * 1.1) if _talking else 0.0
+			draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.04, 0.04, 1.0), true)
+			draw_texture_rect(tex, Rect2(Vector2(0.0, jitter_y), size), false)
+			# Animated audio voice-wave bars at bottom when talking
+			if _talking:
+				var bar_count: int = 8
+				var bw: float = (size.x - 10.0) / float(bar_count)
+				for i: int in range(bar_count):
+					var amp: float = 0.25 + 0.75 * absf(sin(_time * 18.0 + float(i) * 1.35))
+					var bh: float = amp * 9.0
+					draw_rect(Rect2(5.0 + float(i) * bw, size.y - bh - 2.0, bw - 2.0, bh), Color(frame_col.r, frame_col.g, frame_col.b, 0.85), true)
+		else:
+			var grid: PackedInt32Array = _grid_falco
+			var pal: PackedColorArray = _pal_falco
+			if _is_enemy or _avatar == "boss" or _avatar == "wolf" or _avatar == "calypso":
+				grid = _grid_boss
+				pal = _pal_boss
+			elif _avatar == "slippy" or _avatar == "coyote":
+				grid = _grid_slippy
+				pal = _pal_slippy
 
-		# Background
-		draw_rect(Rect2(Vector2.ZERO, size), pal[0], true)
+			var pw: float = size.x / float(GRID)
+			var ph: float = size.y / float(GRID)
+			var talk_open: bool = _talking and fmod(_time * 11.0, 1.0) > 0.42
+			var blink: bool = fmod(_time, 3.6) > 3.46
 
-		for y: int in range(GRID):
-			for x: int in range(GRID):
-				var idx: int = grid[y * GRID + x]
-				if idx == 0:
-					continue
-				# Simple eye blink on eye row
-				if blink and (y == 5 or y == 6) and idx == 5 and not _is_enemy:
-					idx = 1
-				# Animated mouth talk flap
-				if talk_open and (y == 9 or y == 10) and x >= 6 and x <= 9:
-					idx = 6
-				draw_rect(Rect2(float(x) * pw, float(y) * ph, pw + 0.5, ph + 0.5), pal[idx], true)
+			draw_rect(Rect2(Vector2.ZERO, size), pal[0], true)
+			for y: int in range(GRID):
+				for x: int in range(GRID):
+					var idx: int = grid[y * GRID + x]
+					if idx == 0:
+						continue
+					if blink and (y == 5 or y == 6) and idx == 5 and not _is_enemy:
+						idx = 1
+					if talk_open and (y == 9 or y == 10) and x >= 6 and x <= 9:
+						idx = 6
+					draw_rect(Rect2(float(x) * pw, float(y) * ph, pw + 0.5, ph + 0.5), pal[idx], true)
 
-		# CRT scanlines
+		# Subtle CRT scanlines
 		var sy: float = 0.0
 		while sy < size.y:
-			draw_line(Vector2(0.0, sy), Vector2(size.x, sy), Color(0.0, 0.0, 0.0, 0.22), 1.0)
+			draw_line(Vector2(0.0, sy), Vector2(size.x, sy), Color(0.0, 0.0, 0.0, 0.16), 1.0)
 			sy += 3.0
 
 		# Enemy radio static bar
 		if _is_enemy and fmod(_time * 7.0, 1.0) > 0.72:
 			var bar_y: float = fmod(_time * 93.0, size.y - 4.0)
 			draw_rect(Rect2(0.0, bar_y, size.x, 3.0), Color(1.0, 0.3, 0.25, 0.35), true)
+
+		# Crisp talking border highlight
+		var border_a: float = (0.72 + 0.28 * sin(_time * 14.0)) if _talking else 0.45
+		draw_rect(Rect2(Vector2(1.0, 1.0), size - Vector2(2.0, 2.0)), Color(frame_col.r, frame_col.g, frame_col.b, border_a), false, 2.0)
 
 
 # =============================================================================
