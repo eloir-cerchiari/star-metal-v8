@@ -1,0 +1,84 @@
+name: Build STAR METAL V8 (Godot 4.8)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            preset: "Windows Desktop"
+            out: builds/windows/STAR-METAL-V8.exe
+          - name: linux
+            preset: "Linux"
+            out: builds/linux/star-metal-v8.x86_64
+          - name: android
+            preset: "Android"
+            out: builds/android/star-metal-v8.apk
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (for Android)
+        if: matrix.name == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK (for Android)
+        if: matrix.name == 'android'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Godot 4.8 & Export Templates
+        run: |
+          curl -fSL "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip" -o godot.zip
+          unzip -q godot.zip
+          sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+          rm godot.zip
+          mkdir -p ~/.local/share/godot/export_templates/4.8.stable
+          curl -fSL "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz" -o templates.zip
+          unzip -q templates.zip -d tpl_tmp
+          mv tpl_tmp/templates/* ~/.local/share/godot/export_templates/4.8.stable/
+          rm -rf templates.zip tpl_tmp
+
+      - name: Configure Android Debug Keystore & Godot Editor Settings
+        if: matrix.name == 'android'
+        run: |
+          mkdir -p ~/.android ~/.config/godot
+          keytool -keyalg RSA -genkeypair -alias androiddebugkey \
+            -keypass android -keystore ~/.android/debug.keystore \
+            -storepass android -dname "CN=Android Debug,O=Android,C=US" \
+            -validity 9999 -deststoretype pkcs12
+          cat <<EOF > ~/.config/godot/editor_settings-4.tres
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Export ${{ matrix.preset }}
+        run: |
+          mkdir -p "$(dirname "${{ matrix.out }}")"
+          godot --headless --import || true
+          if [ "${{ matrix.name }}" = "android" ]; then
+            godot --headless --export-debug "${{ matrix.preset }}" "${{ matrix.out }}"
+          else
+            godot --headless --export-release "${{ matrix.preset }}" "${{ matrix.out }}"
+          fi
+
+      - name: Upload ${{ matrix.name }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: star-metal-v8-${{ matrix.name }}
+          path: ${{ matrix.out }}

@@ -1,0 +1,120 @@
+{
+  "anomalies": [],
+  "engine": "Godot 4.8-stable (official)",
+  "max_frame_ms": 759.4,
+  "metrics": [
+    {
+      "active_quality": "high",
+      "draw_calls": 148,
+      "fps": 2.0,
+      "frame_ms": 382.41,
+      "label": "hangar",
+      "orphan_nodes": 0,
+      "physics_active_3d": 0,
+      "physics_ms": 0.11,
+      "primitives": 30488
+    },
+    {
+      "active_quality": "medium",
+      "draw_calls": 326,
+      "fps": 5.0,
+      "frame_ms": 241.06,
+      "label": "car_v8_combat",
+      "orphan_nodes": 0,
+      "physics_active_3d": 0,
+      "physics_ms": 6.37,
+      "primitives": 40153
+    },
+    {
+      "active_quality": "medium",
+      "draw_calls": 369,
+      "fps": 4.0,
+      "frame_ms": 236.05,
+      "label": "arwing_flight",
+      "orphan_nodes": 0,
+      "physics_active_3d": 0,
+      "physics_ms": 3.31,
+      "primitives": 44894
+    },
+    {
+      "active_quality": "medium",
+      "draw_calls": 192,
+      "fps": 4.0,
+      "frame_ms": 398.55,
+      "label": "boss_wave3",
+      "orphan_nodes": 0,
+      "physics_active_3d": 0,
+      "physics_ms": 4.19,
+      "primitives": 28197
+    }
+  ],
+  "p0_count": 0,
+  "p1_count": 0,
+  "phases": [
+    {
+      "details": {
+        "draw_calls": 148,
+        "screen": "menu",
+        "vehicles_tested": 4
+      },
+      "passed": true,
+      "phase": "hangar_roster_and_morph"
+    },
+    {
+      "details": {
+        "draw_calls": 326,
+        "max_grounded_wheels": 4,
+        "max_speed_ms": 84.1,
+        "max_y_m": 3.2,
+        "moved_m": 123.8,
+        "physics_ms": 6.37,
+        "shot_lasers": true
+      },
+      "passed": true,
+      "phase": "car_v8_suspension_and_combat"
+    },
+    {
+      "details": {
+        "draw_calls": 369,
+        "max_air_y": 40.3,
+        "morph_t": 1.0,
+        "physics_ms": 3.31,
+        "roll_ok": true,
+        "somersault_ok": true,
+        "special_ok": true
+      },
+      "passed": true,
+      "phase": "arwing_flight_and_maneuvers"
+    },
+    {
+      "details": {
+        "boss_phase2_triggered": true,
+        "boss_spawned": true,
+        "draw_calls": 192,
+        "physics_active_3d": 0,
+        "score": 600,
+        "tank_detonated": true
+      },
+      "passed": true,
+      "phase": "boss_wave3_and_destructibles"
+    },
+    {
+      "details": {
+        "pause_resume_ok": true
+      },
+      "passed": true,
+      "phase": "mobile_hud_and_pause"
+    }
+  ],
+  "physics_engine": "Jolt Physics",
+  "screenshots": [
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/01_hangar_car.png",
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/02_hangar_arwing.png",
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/03_car_v8_combat.png",
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/04_arwing_flight.png",
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/05_boss_wave3.png",
+    "/home/antigravity/star-metal-v8-godot/tests/screenshots/06_mobile_touch_hud.png"
+  ],
+  "total_frames": 87,
+  "verdict": "PASS"
+}
